@@ -9,6 +9,14 @@ const (
 	PingAvailable int64 = -3 // serverless: not probed, always treated as available
 )
 
+// Backend identifies the runtime engine used by a config.
+type Backend string
+
+const (
+	BackendXray      Backend = "xray"
+	BackendHysteria2 Backend = "hysteria2"
+)
+
 // Verdict classifies *why* a probe through a tunnel succeeded or failed, mapping
 // the observed behaviour to the censorship mechanism most likely behind it. The
 // point is that "failed" is not one thing: a RST mid-handshake, a silent
@@ -61,7 +69,8 @@ type Config struct {
 	Link string
 	// Name is the human label shown in the list (the "remarks" of the link).
 	Name string
-	// Protocol is uppercase: VMESS, VLESS, TROJAN, SHADOWSOCKS.
+	// Protocol is uppercase: VMESS, VLESS, TROJAN,
+	// SHADOWSOCKS, or HYSTERIA2.
 	Protocol string
 	// Provider is the source that supplied this config (e.g. "Mahsa", "YeBeKhe").
 	Provider string
@@ -75,6 +84,9 @@ type Config struct {
 	// treats this config as serverless: it builds the instance from RawConfig and
 	// skips the single-server assumptions (TCP pre-filter, server exclusion).
 	RawConfig []byte
+	// Hysteria2Host is the remote server hostname/IP extracted from
+	// a Hysteria2 share URI. Empty for other protocols.
+	Hysteria2Host string
 	// PingMs is the last measured real-ping latency in milliseconds, or one of
 	// the PingUntested / PingFailed sentinels.
 	PingMs int64
@@ -91,3 +103,12 @@ type Config struct {
 // (RawConfig set) rather than a single proxy outbound. The core, tester, store
 // and UI branch on it to use the full-config code path.
 func (c Config) IsServerless() bool { return len(c.RawConfig) > 0 }
+
+// Backend returns the runtime backend required by this config.
+func (c Config) Backend() Backend {
+	if c.Protocol == "HYSTERIA2" || c.Hysteria2Host != "" {
+		return BackendHysteria2
+	}
+
+	return BackendXray
+}

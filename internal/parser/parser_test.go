@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"testing"
+
+	"mahsang/internal/model"
 )
 
 // outbound unmarshals the parts of the generated xray outbound JSON the tests
@@ -128,5 +130,93 @@ func TestParseRejectsXHTTP(t *testing.T) {
 	// A normal ws config must still parse fine (guard isn't too broad).
 	if _, err := Parse("vless://uuid@example.com:443?type=ws&security=tls&host=a.com&path=%2Fx#x"); err != nil {
 		t.Errorf("ws config wrongly rejected: %v", err)
+	}
+}
+
+func TestParseHysteria2(t *testing.T) {
+	link := "hysteria2://p%40ss%3Aword@hy2.example:443/" +
+		"?sni=front.example&insecure=1&obfs=salamander" +
+		"&obfs-password=secret#Fast%20Node"
+
+	c, err := Parse(link)
+	if err != nil {
+		t.Fatalf("Parse(%q): %v", link, err)
+	}
+
+	if c.Protocol != "HYSTERIA2" {
+		t.Fatalf("Protocol = %q, want HYSTERIA2", c.Protocol)
+	}
+
+	if c.Name != "Fast Node" {
+		t.Fatalf("Name = %q, want Fast Node", c.Name)
+	}
+
+	if c.Hysteria2Host != "hy2.example" {
+		t.Fatalf("Host = %q, want hy2.example", c.Hysteria2Host)
+	}
+
+	if c.Link != link {
+		t.Fatal("original URI was modified")
+	}
+
+	if len(c.Outbound) != 0 {
+		t.Fatal("Hysteria2 must not produce an Xray outbound")
+	}
+
+	if c.PingMs != model.PingUntested {
+		t.Fatalf("PingMs = %d, want PingUntested", c.PingMs)
+	}
+}
+
+func TestParseHysteria2AliasAndIPv6(t *testing.T) {
+	link := "hy2://secret@[2001:db8::1]:443,5000-5002#IPv6"
+
+	c, err := Parse(link)
+	if err != nil {
+		t.Fatalf("Parse(%q): %v", link, err)
+	}
+
+	if c.Protocol != "HYSTERIA2" {
+		t.Fatalf("Protocol = %q", c.Protocol)
+	}
+
+	if c.Hysteria2Host != "2001:db8::1" {
+		t.Fatalf("Host = %q", c.Hysteria2Host)
+	}
+
+	if c.Name != "IPv6" {
+		t.Fatalf("Name = %q", c.Name)
+	}
+}
+
+func TestParseHysteria2DefaultPort(t *testing.T) {
+	c, err := Parse("hy2://secret@example.com#default-port")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if c.Hysteria2Host != "example.com" {
+		t.Fatalf("Host = %q", c.Hysteria2Host)
+	}
+}
+
+func TestParseHysteria2RejectsMalformedURI(t *testing.T) {
+	links := []string{
+		"hy2://",
+		"hy2://:443",
+		"hy2://example.com:",
+		"hy2://example.com:70000",
+		"hy2://example.com:5000-4000",
+		"hy2://[invalid-ip]:443",
+		"hy2://[2001:db8::1:443",
+		"hy2://example.com:443?bad=%zz",
+	}
+
+	for _, link := range links {
+		t.Run(link, func(t *testing.T) {
+			if _, err := Parse(link); err == nil {
+				t.Errorf("expected error for malformed URI: %s", link)
+			}
+		})
 	}
 }

@@ -239,7 +239,8 @@ func startMeasureInstance(outboundJSON []byte, fragment bool) (*xcore.Instance, 
 // 127.0.0.1:SocksPort (or HTTPPort); the system proxy and the TUN both feed off
 // these local listeners.
 type Tunnel struct {
-	inst      *xcore.Instance
+	closer io.Closer
+
 	SocksPort int
 	HTTPPort  int
 }
@@ -256,7 +257,11 @@ func StartTunnel(outboundJSON []byte, socksPort int, fragment bool) (*Tunnel, er
 	if err := inst.Start(); err != nil {
 		return nil, fmt.Errorf("start tunnel: %w", err)
 	}
-	return &Tunnel{inst: inst, SocksPort: socksPort, HTTPPort: socksPort + 1}, nil
+	return &Tunnel{
+		closer:    inst,
+		SocksPort: socksPort,
+		HTTPPort:  socksPort + 1,
+	}, nil
 }
 
 // StartTunnelFull is StartTunnel for a serverless config: it builds the tunnel
@@ -272,7 +277,11 @@ func StartTunnelFull(rawConfig []byte, socksPort int, iface string) (*Tunnel, er
 	if err := inst.Start(); err != nil {
 		return nil, fmt.Errorf("start tunnel: %w", err)
 	}
-	return &Tunnel{inst: inst, SocksPort: socksPort, HTTPPort: socksPort + 1}, nil
+	return &Tunnel{
+		closer:    inst,
+		SocksPort: socksPort,
+		HTTPPort:  socksPort + 1,
+	}, nil
 }
 
 // tunnelExtra is the top-level config fragment shared by both tunnel builders: a
@@ -301,15 +310,22 @@ func tunnelExtra(socksPort int) map[string]any {
 	if p := logx.XrayLogPath(); p != "" {
 		extra["log"] = map[string]any{"loglevel": "warning", "error": p}
 	}
+	// if p := logx.XrayLogPath(); p != "" {
+	//     extra["log"] = map[string]any{
+	//         "loglevel": "debug",
+	//         "error":    p,
+	//     }
+	// }
 	return extra
 }
 
 // Close stops the tunnel and releases the local port.
 func (t *Tunnel) Close() error {
-	if t == nil || t.inst == nil {
+	if t == nil || t.closer == nil {
 		return nil
 	}
-	return t.inst.Close()
+
+	return t.closer.Close()
 }
 
 // MeasureDelay returns a server's median real-ping latency in milliseconds, or

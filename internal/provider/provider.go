@@ -171,7 +171,9 @@ func (s *Subscription) Fetch(ctx context.Context) ([]model.Config, error) {
 	return out, nil
 }
 
-var linkRe = regexp.MustCompile(`(?:vmess|vless|trojan|ss)://[^\s"'<>\\]+`)
+var linkRe = regexp.MustCompile(
+	`(?:vmess|vless|trojan|ss|hysteria2|hy2)://[^\s"'<>\\]+`,
+)
 
 // ExtractLinks pulls share links out of a subscription body. If the body is a
 // base64 blob (the common case), it is decoded first; links are then matched

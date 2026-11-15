@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -28,9 +29,171 @@ func Parse(link string) (model.Config, error) {
 		return parseTrojan(link)
 	case strings.HasPrefix(link, "ss://"):
 		return parseShadowsocks(link)
+	case strings.HasPrefix(link, "hysteria2://"),
+		strings.HasPrefix(link, "hy2://"):
+		return parseHysteria2(link)
 	default:
 		return model.Config{}, fmt.Errorf("unsupported scheme: %.12q", link)
 	}
+}
+
+// parseHysteria2 recognizes a Hysteria2 share URI.
+// The original URI is preserved in Config.Link so the backend
+// can pass it to the official Hysteria client without losing options.
+func parseHysteria2(link string) (model.Config, error) {
+	host, name, err := parseHysteria2URI(link)
+	if err != nil {
+		return model.Config{}, fmt.Errorf("hysteria2: %w", err)
+	}
+
+	return model.Config{
+		Link:          link,
+		Name:          name,
+		Protocol:      "HYSTERIA2",
+		Hysteria2Host: host,
+		PingMs:        model.PingUntested,
+	}, nil
+}
+
+// parseHysteria2URI extracts the host and display name while validating
+// the URI structure. It deliberately preserves the original URI elsewhere.
+func parseHysteria2URI(link string) (host, name string, err error) {
+	rest := strings.TrimSpace(link)
+
+	switch {
+	case strings.HasPrefix(rest, "hysteria2://"):
+		rest = strings.TrimPrefix(rest, "hysteria2://")
+	case strings.HasPrefix(rest, "hy2://"):
+		rest = strings.TrimPrefix(rest, "hy2://")
+	default:
+		return "", "", fmt.Errorf("unsupported URI scheme")
+	}
+
+	// Extract the optional fragment (display name).
+	fragment := ""
+	if i := strings.IndexByte(rest, '#'); i >= 0 {
+		fragment = rest[i+1:]
+		rest = rest[:i]
+	}
+
+	// Extract and validate query parameters.
+	rawQuery := ""
+	if i := strings.IndexByte(rest, '?'); i >= 0 {
+		rawQuery = rest[i+1:]
+		rest = rest[:i]
+	}
+
+	if rawQuery != "" {
+		if _, err := url.ParseQuery(rawQuery); err != nil {
+			return "", "", fmt.Errorf("invalid query: %w", err)
+		}
+	}
+
+	// A Hysteria2 URI has no meaningful path.
+	authority, path, hasPath := strings.Cut(rest, "/")
+	if hasPath && path != "" {
+		return "", "", fmt.Errorf("unexpected URI path")
+	}
+
+	// Authentication is optional. If present, validate its escaping.
+	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+		auth := authority[:at]
+		if auth == "" {
+			return "", "", fmt.Errorf("empty authentication")
+		}
+		if _, err := url.PathUnescape(auth); err != nil {
+			return "", "", fmt.Errorf("invalid authentication encoding")
+		}
+		authority = authority[at+1:]
+	}
+
+	// Extract hostname and optional port specification.
+	portSpec := ""
+	if strings.HasPrefix(authority, "[") {
+		end := strings.IndexByte(authority, ']')
+		if end < 0 {
+			return "", "", fmt.Errorf("unterminated IPv6 address")
+		}
+
+		host = authority[1:end]
+		if net.ParseIP(host) == nil {
+			return "", "", fmt.Errorf("invalid IPv6 address")
+		}
+
+		suffix := authority[end+1:]
+		if suffix != "" {
+			if !strings.HasPrefix(suffix, ":") {
+				return "", "", fmt.Errorf("invalid IPv6 authority")
+			}
+			portSpec = suffix[1:]
+		}
+	} else {
+		if strings.Count(authority, ":") > 1 {
+			return "", "", fmt.Errorf("IPv6 addresses must use brackets")
+		}
+
+		if i := strings.LastIndexByte(authority, ':'); i >= 0 {
+			host = authority[:i]
+			portSpec = authority[i+1:]
+		} else {
+			host = authority
+		}
+	}
+
+	if host == "" {
+		return "", "", fmt.Errorf("missing server hostname")
+	}
+
+	if strings.ContainsAny(host, " \t\r\n/@?#[]") {
+		return "", "", fmt.Errorf("invalid server hostname")
+	}
+
+	// An omitted port defaults to 443.
+	if portSpec == "" && strings.HasSuffix(authority, ":") {
+		return "", "", fmt.Errorf("empty port")
+	}
+
+	if portSpec != "" {
+		if err := validateHysteriaPortSpec(portSpec); err != nil {
+			return "", "", err
+		}
+	}
+
+	name = host
+	if fragment != "" {
+		decoded, err := url.PathUnescape(fragment)
+		if err != nil {
+			return "", "", fmt.Errorf("invalid display name")
+		}
+		name = decoded
+	}
+
+	return host, name, nil
+}
+
+// validateHysteriaPortSpec supports individual ports and port ranges,
+// including combinations such as "443,5000-6000".
+func validateHysteriaPortSpec(spec string) error {
+	for _, item := range strings.Split(spec, ",") {
+		parts := strings.Split(item, "-")
+		if len(parts) > 2 || len(parts) == 0 {
+			return fmt.Errorf("invalid port specification %q", spec)
+		}
+
+		start, err := strconv.Atoi(parts[0])
+		if err != nil || start < 1 || start > 65535 {
+			return fmt.Errorf("invalid port specification %q", spec)
+		}
+
+		if len(parts) == 2 {
+			end, err := strconv.Atoi(parts[1])
+			if err != nil || end < start || end > 65535 {
+				return fmt.Errorf("invalid port range %q", item)
+			}
+		}
+	}
+
+	return nil
 }
 
 // --- VMess: vmess://<base64 of a JSON object> -------------------------------

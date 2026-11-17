@@ -113,6 +113,10 @@ func cmdPing(ctx context.Context, link string) {
 	if err != nil {
 		fail(err)
 	}
+	if c.Backend() == model.BackendHysteria2 {
+		fmt.Println("not supported for Hysteria2 yet; use: mahsang-cli connect <link>")
+		return
+	}
 	fmt.Printf("Parsed: [%s] %s\nOutbound: %s\n\n", c.Protocol, c.Name, c.Outbound)
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -129,6 +133,10 @@ func cmdSpeed(ctx context.Context, link string) {
 	if err != nil {
 		fail(err)
 	}
+	if c.Backend() == model.BackendHysteria2 {
+		fmt.Println("not supported for Hysteria2 yet; use: mahsang-cli connect <link>")
+		return
+	}
 	fmt.Printf("Speed testing [%s] %s …\n", c.Protocol, c.Name)
 	mbps, n, err := core.MeasureSpeed(ctx, c.Outbound, 10*time.Second, c.Fragment)
 	if err != nil {
@@ -144,7 +152,12 @@ func cmdConnect(ctx context.Context, link string) {
 		fail(err)
 	}
 	const port = 10809
-	tun, err := core.StartTunnel(c.Outbound, port, c.Fragment)
+	var tun *core.Tunnel
+	if c.Backend() == model.BackendHysteria2 {
+		tun, err = core.StartTunnelHysteria2(ctx, c.Link, port)
+	} else {
+		tun, err = core.StartTunnel(c.Outbound, port, c.Fragment)
+	}
 	if err != nil {
 		fail(err)
 	}

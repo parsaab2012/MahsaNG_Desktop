@@ -44,18 +44,6 @@ var probe = func(ctx context.Context, outbound []byte, fragment bool) model.Prob
 	return core.ProbeDelay(ctx, outbound, probeTimeout, fragment)
 }
 
-// TestAll measures configs' latency using a worker pool. It writes the result
-// back into each config's PingMs and, if onResult is non-nil, calls it as each
-// measurement completes. Respects ctx cancellation.
-//
-// When wantGood > 0 it stops feeding new probes once that many servers come back
-// working — the user just needs the fastest few live servers, not a full ranking
-// of the dead tail (each dead-but-accepting config otherwise burns the whole
-// probeTimeout). Configs are probed previously-good-first so those targets are
-// reached soonest; the configs never reached keep their prior PingMs. Pass
-// wantGood <= 0 to probe everything.
-
-
 // probeHysteria2 measures a Hysteria 2 config through the official client. A
 // variable so tests can stub it like probe.
 var probeHysteria2 = func(ctx context.Context, link string) model.ProbeResult {
@@ -70,12 +58,11 @@ func probeConfig(ctx context.Context, c model.Config, fragment bool) model.Probe
 	return probe(ctx, c.Outbound, fragment)
 }
 
-// maxHysteria2PerFetch caps how many Hysteria 2 configs FilterAlive lets
-// through per call: they cannot be pre-filtered with a TCP dial and each needs
-// a full (slow) probe, so without a cap they would crowd out the rest.
+// maxHysteria2PerFetch caps how many ...
 const maxHysteria2PerFetch = 30
 
-
+// TestAll measures configs' latency using a worker pool. ...
+// wantGood <= 0 to probe everything.
 func TestAll(ctx context.Context, configs []model.Config, wantGood int, onResult func(Result)) {
 	jobs := make(chan int)
 	var wg sync.WaitGroup
@@ -237,6 +224,7 @@ feed:
 		out = append(out, configs[i])
 	}
 	return out
+}
 
 // SortByPing orders configs fastest-first; untested/failed (-1) sink to the end.
 func SortByPing(configs []model.Config) {

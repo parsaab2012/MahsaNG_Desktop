@@ -54,6 +54,28 @@ var probe = func(ctx context.Context, outbound []byte, fragment bool) model.Prob
 // probeTimeout). Configs are probed previously-good-first so those targets are
 // reached soonest; the configs never reached keep their prior PingMs. Pass
 // wantGood <= 0 to probe everything.
+
+
+// probeHysteria2 measures a Hysteria 2 config through the official client. A
+// variable so tests can stub it like probe.
+var probeHysteria2 = func(ctx context.Context, link string) model.ProbeResult {
+	return core.ProbeHysteria2(ctx, link, probeTimeout)
+}
+
+// probeConfig picks the probe that matches the config's backend.
+func probeConfig(ctx context.Context, c model.Config, fragment bool) model.ProbeResult {
+	if c.Backend() == model.BackendHysteria2 {
+		return probeHysteria2(ctx, c.Link)
+	}
+	return probe(ctx, c.Outbound, fragment)
+}
+
+// maxHysteria2PerFetch caps how many Hysteria 2 configs FilterAlive lets
+// through per call: they cannot be pre-filtered with a TCP dial and each needs
+// a full (slow) probe, so without a cap they would crowd out the rest.
+const maxHysteria2PerFetch = 30
+
+
 func TestAll(ctx context.Context, configs []model.Config, wantGood int, onResult func(Result)) {
 	jobs := make(chan int)
 	var wg sync.WaitGroup
@@ -64,19 +86,19 @@ func TestAll(ctx context.Context, configs []model.Config, wantGood int, onResult
 		go func() {
 			defer wg.Done()
 			for i := range jobs {
-				res := probe(ctx, configs[i].Outbound, configs[i].Fragment)
+				res := probeConfig(ctx, configs[i], configs[i].Fragment)
 				// One failed sample on a server that worked before is
 				// usually probe noise (overload, probabilistic filtering),
 				// not death: give previously-good servers a second chance
 				// before flipping them to failed.
 				if res.PingMs == model.PingFailed && configs[i].PingMs >= 0 && ctx.Err() == nil {
-					res = probe(ctx, configs[i].Outbound, configs[i].Fragment)
+					res = probeConfig(ctx, configs[i], configs[i].Fragment)
 				}
 				// A reset is SNI-based DPI tearing down the TLS handshake.
 				// Fragmenting the ClientHello often defeats it, so retry once
 				// with fragmentation; if that works, remember this server needs
 				// it (for later probes and the live tunnel).
-				if res.Verdict == model.VerdictReset && !configs[i].Fragment && ctx.Err() == nil {
+				if res.Verdict == model.VerdictReset && !configs[i].Fragment && configs[i].Backend() == model.BackendXray && ctx.Err() == nil {
 					if fr := probe(ctx, configs[i].Outbound, true); fr.Verdict == model.VerdictOK {
 						res = fr
 						configs[i].Fragment = true
@@ -170,6 +192,12 @@ func FilterAlive(ctx context.Context, configs []model.Config) []model.Config {
 					alive[i] = true
 					continue
 				}
+				// Hysteria 2 runs over UDP/QUIC, so a TCP dial says nothing about it.
+				// Keep it and let the real probe decide.
+				if configs[i].Backend() == model.BackendHysteria2 {
+					alive[i] = true
+					continue
+				}
 				addr, err := core.OutboundHostPort(configs[i].Outbound)
 				if err != nil {
 					continue
@@ -195,13 +223,20 @@ feed:
 	wg.Wait()
 
 	out := make([]model.Config, 0, len(configs))
+	hy2 := 0
 	for i, ok := range alive {
-		if ok {
-			out = append(out, configs[i])
+		if !ok {
+			continue
 		}
+		if configs[i].Backend() == model.BackendHysteria2 {
+			if hy2 >= maxHysteria2PerFetch {
+				continue
+			}
+			hy2++
+		}
+		out = append(out, configs[i])
 	}
 	return out
-}
 
 // SortByPing orders configs fastest-first; untested/failed (-1) sink to the end.
 func SortByPing(configs []model.Config) {

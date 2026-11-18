@@ -237,6 +237,11 @@ func (a *App) rowUpdate(id widget.ListItemID, obj fyne.CanvasObject) {
 	if c.Fragment {
 		proto.Text += " ✂" // server needs TLS-ClientHello fragmentation
 	}
+	if c.Backend() == model.BackendHysteria2 {
+		proto.Color = color.NRGBA{R: 0x06, G: 0xb6, B: 0xd4, A: 0xff} // cyan
+	} else {
+		proto.Color = color.NRGBA{R: 0xf5, G: 0x9e, B: 0x0b, A: 0xff} // orange, same as rowTemplate
+	}
 	proto.Refresh()
 
 	ping := content.Objects[4].(*canvas.Text)
@@ -718,6 +723,10 @@ func (a *App) onConnectToggle() {
 	}
 	if !tun.Elevated() {
 		a.setStatus("System-wide connect needs admin rights — run as root/Administrator.")
+		return
+	}
+	if c.Backend() == model.BackendHysteria2 {
+		a.connectHysteria2(target, c)
 		return
 	}
 	a.setBusy(true)
